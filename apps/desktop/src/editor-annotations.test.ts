@@ -74,3 +74,20 @@ describe("a long comment's margin bar", () => {
     expect(rangeIds().map(ids)).toEqual([[], [], ["c0002"], ["c0002"], ["c0002"], ["c0002"]]);
   });
 });
+
+describe("a comment whose text is no longer in the document", () => {
+  it("keeps its card, marked as detached, and its branches; a highlight has nothing left to show", () => {
+    ed.setMarkdown("the rewritten passage\n");
+    ed.renderLoaded([
+      { ...anno("c0001", "zebra quartz vowel"), body: "why?" },
+      { ...anno("c0002", "zebra quartz vowel"), parent: "c0001" },
+      anno("c0003", "zebra quartz vowel", "highlight"),
+      anno("c0004", "rewritten"),
+    ] as never);
+    const cards = (ed.deps.addCommentCard as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect(cards.map((c) => [c[0], c[1], c[2], (c[6] as { detached?: boolean }).detached ?? false])).toEqual([
+      ["c0001", "zebra quartz vowel", "why?", true],
+      ["c0004", "rewritten", "", false],
+    ]);
+  });
+});

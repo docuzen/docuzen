@@ -140,7 +140,7 @@ export interface ChatApi {
     num?: number,
     author?: string,
     resolved?: boolean,
-    reviewMeta?: { origin?: string; severity?: string; kind?: string },
+    meta?: { origin?: string; severity?: string; kind?: string; detached?: boolean },
   ) => void;
   registerBranchEntry: (branchId: string, quoted: string, parentId: string) => void;
   /** The comment-registry side of removing an annotation (Map/DOM/chat-pane cleanup); called by main.ts's removeAnnotationById. */

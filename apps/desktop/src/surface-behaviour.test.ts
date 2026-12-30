@@ -410,3 +410,18 @@ describe("annotation menu and popover", () => {
     expect(h.api.createAnnotation).not.toHaveBeenCalled();
   });
 });
+
+describe("an HTML comment whose text is no longer in the document", () => {
+  it("keeps its card, marked as detached, and puts no mark on the page", async () => {
+    const doc = h.showHtml("/d/a.html", "<p>the rewritten passage</p>");
+    h.api.openDoc.mockResolvedValueOnce({
+      text: "",
+      format: "html",
+      annotations: [anno("c0001", "zebra quartz vowel", "comment", { body: "why?" }), anno("c0002", "zebra quartz vowel")],
+    });
+    await h.surface.onHtmlReady();
+    const cards = h.deps.addCommentCard.mock.calls as unknown[][];
+    expect(cards.map((c) => [c[0], c[2], (c[6] as { detached?: boolean }).detached])).toEqual([["c0001", "why?", true]]);
+    expect(doc.querySelector("[data-anno]")).toBeNull();
+  });
+});

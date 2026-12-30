@@ -2315,3 +2315,7 @@ textarea {
 
 /* ===== unsaved edits ===== */
 .tab.dirty .tname::before { content: "●"; margin-right: 0.35rem; font-size: 0.6rem; vertical-align: 0.1em; color: var(--accent, currentColor); }
+
+/* A comment whose text was edited out of the document. */
+.comment-card.detached { border-left-style: dashed; }
+.comment-card .cdetached { font-style: italic; }

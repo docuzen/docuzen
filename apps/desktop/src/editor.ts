@@ -423,7 +423,7 @@ export interface EditorDeps {
     num: number,
     author: string | undefined,
     resolved: boolean | undefined,
-    reviewMeta?: { origin?: string; severity?: string; kind?: string },
+    meta?: { origin?: string; severity?: string; kind?: string; detached?: boolean },
   ) => void;
   registerBranchEntry: (branchId: string, quoted: string, parentId: string) => void;
 }
@@ -803,13 +803,18 @@ export async function initEditor(deps: EditorDeps): Promise<EditorApi> {
           continue;
         }
         const r = resolveAnchor(proj.text, a.anchor);
-        if (!r) {
+        const range = r && posRangeForOffsets(proj, r.start, r.end);
+        if (!r || !range) {
           orphaned++;
-          continue;
-        }
-        const range = posRangeForOffsets(proj, r.start, r.end);
-        if (!range) {
-          orphaned++;
+          // A comment keeps its card (and its discussion) without a mark in the document.
+          if (a.type === "comment") {
+            deps.addCommentCard(a.id, a.anchor.exact, a.body ?? "", deps.nextCommentSeq(), a.author, a.status === "resolved", {
+              origin: a.origin,
+              severity: a.review?.severity,
+              kind: a.review?.kind,
+              detached: true,
+            });
+          }
           continue;
         }
         const color = swatchByName(a.color, a.type === "comment" ? COMMENT_COLOR : PALETTE[0]);

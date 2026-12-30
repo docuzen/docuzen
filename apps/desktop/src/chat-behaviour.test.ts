@@ -128,6 +128,17 @@ describe("document load", () => {
 });
 
 describe("review rail cards", () => {
+  it("a comment whose text is gone says so and still opens its discussion", async () => {
+    const { chat, threads } = setup();
+    threads.c0001 = { frontmatter: {}, turns: [{ role: "you", body: "why this?" }, { role: "agent", body: "because" }] };
+    chat.addCommentCard("c0001", "old text", "why this?", 1, "reviewer", false, { detached: true });
+    const card = $('#comments .comment-card[data-anno="c0001"]');
+    expect(card.textContent).toContain("text no longer in the document");
+    card.querySelector<HTMLElement>(".quoted")!.click();
+    await settle();
+    expect(turnsText().join("\n")).toContain("because");
+  });
+
   const node = (id: string, extra: Record<string, unknown> = {}) => ({
     id, anchorExact: "q", title: "t", turnCount: 2, hasAgentTurn: false, status: "open", createdAt: "2026-01-01", ...extra,
   });

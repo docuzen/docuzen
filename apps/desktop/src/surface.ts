@@ -106,7 +106,7 @@ export interface HtmlSurfaceDeps {
     num?: number,
     author?: string,
     resolved?: boolean,
-    reviewMeta?: { origin?: string; severity?: string; kind?: string },
+    meta?: { origin?: string; severity?: string; kind?: string; detached?: boolean },
   ) => void;
   hasComment: (id: string) => boolean;
   getCommentQuoted: (id: string) => string | undefined;
@@ -626,18 +626,17 @@ ${LONG_RANGE_CSS}
       const color = deps.swatchByName(a.color, a.type === "comment" ? deps.COMMENT_COLOR : deps.PALETTE[0]);
       const num = a.type === "comment" ? ++commentSeq : undefined;
       const ok = decorateHtmlAnno(doc, a.anchor, a.id, a.type, color, num);
-      if (!ok) {
-        orphaned++;
-        continue;
-      }
+      if (!ok) orphaned++;
+      // A comment whose text is gone keeps its card (and its discussion) without a mark.
       if (a.type === "comment") {
         deps.addCommentCard(a.id, a.anchor.exact, a.body ?? "", num!, a.author, a.status === "resolved", {
           origin: a.origin,
           severity: a.review?.severity,
           kind: a.review?.kind,
+          ...(ok ? {} : { detached: true }),
         });
       }
-      placed++;
+      if (ok) placed++;
     }
     for (const a of branchAnnotations) {
       if (a.parent && deps.hasComment(a.parent)) {
