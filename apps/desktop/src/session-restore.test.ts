@@ -77,7 +77,7 @@ describe("desktop tab session restore", () => {
       "// --- Settings modal",
     );
 
-    expect(menuSource).toContain('e.payload === "reload") void reloadActiveDoc()');
+    expect(menuSource).toContain('e.payload === "reload") void doReload()');
     expect(menuSource).not.toContain("location.reload()");
   });
 });

@@ -298,18 +298,41 @@ describe("writes to the document (H18)", () => {
     }
   });
 
+  it("keeps text no version holds before replacing it: the original, and another program's change", async () => {
+    await writeFile(docPath, "original\n", "utf8");
+    await saveDoc(docPath, "mine\n", "t1");
+    await writeFile(docPath, "someone else's\n", "utf8");
+    await saveDoc(docPath, "mine again\n", "t2");
+    const versions = await listVersions(docPath);
+    expect(await Promise.all(versions.map((v) => readVersion(docPath, v.id)))).toEqual([
+      "original\n",
+      "mine\n",
+      "someone else's\n",
+      "mine again\n",
+    ]);
+    expect(versions.map((v) => v.cause)).toEqual(["before-save", "manual-save", "before-save", "manual-save"]);
+  });
+
+  it("writes a deleted document again, with its frontmatter", async () => {
+    await writeFile(docPath, "---\ntitle: x\n---\nbody\n", "utf8");
+    await saveDoc(docPath, "body 2\n", "t1");
+    await rm(docPath);
+    await saveDoc(docPath, "body 3\n", "t2");
+    expect(await readFile(docPath, "utf8")).toBe("---\ntitle: x\n---\nbody 3\n");
+  });
+
   it("writes through a symlinked document to its target, leaving the link in place", async () => {
     const { lstat, symlink } = await import("node:fs/promises");
     const target = join(dir, "real", "plan.md");
     await mkdir(join(dir, "real"));
     await writeFile(target, "# Plan\n", "utf8");
     await symlink(join("real", "plan.md"), docPath);
-    await saveDoc(docPath, "# Through the link\n", "t1");
+    const first = await saveDoc(docPath, "# Through the link\n", "t1");
     expect((await lstat(docPath)).isSymbolicLink()).toBe(true);
     expect(await readFile(target, "utf8")).toBe("# Through the link\n");
 
     const v = await saveDoc(docPath, "# Second\n", "t2");
-    await restoreVersion(docPath, (await listVersions(docPath))[0].id, "t3");
+    await restoreVersion(docPath, first.version, "t3");
     expect(v.saved).toBe(true);
     expect((await lstat(docPath)).isSymbolicLink()).toBe(true);
     expect(await readFile(target, "utf8")).toBe("# Through the link\n");

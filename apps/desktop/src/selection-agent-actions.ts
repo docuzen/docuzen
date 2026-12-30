@@ -38,7 +38,7 @@ export function insertBlockAfterQuote(
   return `${before}\n\n${block}\n${after}`;
 }
 
-export type SelectionAgentActionsDeps = Pick<HtmlSurfaceDeps, "activateChatPane" | "api" | "appendCustomTurn" | "beginExclusiveTurn" | "chatTurn" | "getCurrentMarkdown" | "getDocPath" | "getFormat" | "getHtmlSurface" | "getModelId" | "getStance" | "log" | "markDiscussed" | "modelName" | "nextMermaidSeq" | "reloadActiveDoc" | "routeProposal" | "scrollTurnsToBottom" | "setChip">;
+export type SelectionAgentActionsDeps = Pick<HtmlSurfaceDeps, "activateChatPane" | "api" | "appendCustomTurn" | "beginExclusiveTurn" | "chatTurn" | "getCurrentMarkdown" | "getDocPath" | "getFormat" | "getHtmlSurface" | "getModelId" | "getStance" | "log" | "markDiscussed" | "modelName" | "nextMermaidSeq" | "reloadActiveDoc" | "routeProposal" | "scrollTurnsToBottom" | "setChip" | "syncDocToDisk">;
 
 export interface SelectionAgentActionsApi {
   runBrainstorm: (id: string, quoted: string) => Promise<void>;
@@ -195,6 +195,7 @@ export function initSelectionAgentActions(deps: SelectionAgentActionsDeps): Sele
       if (!stillHere()) return;
       insertBtn.disabled = true;
       try {
+        await deps.syncDocToDisk(); // what is unsaved now is not a conflict with the text saved below
         let newText: string;
         if (deps.getFormat() === "html") {
           // An HTML file has no mermaid renderer, so it gets the rendered SVG in a <figure>

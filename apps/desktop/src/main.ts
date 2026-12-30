@@ -304,6 +304,7 @@ const searchApi = initSearch({
 const shell = initShell({
   api,
   log,
+  notify: showDocNotice,
   getEditor: () => editorRef,
   getHtmlSurface: () => htmlSurface,
   rootEl: editorEl,
@@ -352,6 +353,7 @@ const proposals = initProposals({
   getHtmlSurface: () => htmlSurface,
   renderPreviewText,
   notify: showDocNotice,
+  syncDocToDisk: shell.syncActiveDocToDisk,
   reloadActiveDoc: shell.reloadActiveDoc,
   chatTurn: chat.chatTurn,
   chatTurnWithAction: chat.chatTurnWithAction,
@@ -374,6 +376,7 @@ const htmlSurfaceApi = initHtmlSurface({
   htmlHostEl,
   reloadActiveDoc: shell.reloadActiveDoc,
   getCurrentMarkdown: shell.getCurrentMarkdown,
+  syncDocToDisk: shell.syncActiveDocToDisk,
   annoKey,
   swatchByName,
   PALETTE,

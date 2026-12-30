@@ -47,6 +47,7 @@ function setup(format: "markdown" | "html" = "markdown") {
     setChip: vi.fn(),
     markDiscussed: vi.fn(),
     routeProposal: vi.fn(() => false),
+    syncDocToDisk: vi.fn(async () => {}),
     reloadActiveDoc: vi.fn(async () => {}),
     appendCustomTurn: (box: HTMLElement) => void turns.appendChild(box),
     scrollTurnsToBottom: vi.fn(),

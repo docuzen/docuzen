@@ -46,6 +46,7 @@ export type VersionCause =
   | "manual-save"
   | "agent-edit"
   | "pre-apply-backup"
+  | "before-save" // text on disk that no version held, about to be replaced by a save
   | "external-conflict"
   | "turn-base"
   | "branch-base";

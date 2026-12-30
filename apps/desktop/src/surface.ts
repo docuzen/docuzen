@@ -55,6 +55,8 @@ export interface HtmlSurfaceDeps {
   htmlHostEl: HTMLDivElement;
   /** shell.ts-owned once tabs move there in this task's Step 3. */
   reloadActiveDoc: () => Promise<void>;
+  /** Save the active document's unsaved edits (shell.ts). */
+  syncDocToDisk: () => Promise<void>;
   /** The active tab's live markdown text (Visualize's Insert-into-doc source). shell.ts-owned once tabs move there. */
   getCurrentMarkdown: () => string;
 

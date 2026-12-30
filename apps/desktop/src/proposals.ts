@@ -81,6 +81,8 @@ export interface ProposalsDeps {
   /** Still main.ts-owned — see file header. */
   renderPreviewText: (into: HTMLElement, text: string, context?: HtmlSnippetPreviewContext | null) => void;
   reloadActiveDoc: () => Promise<void>;
+  /** Save the active document's unsaved edits (shell.ts). */
+  syncDocToDisk: () => Promise<void>;
   chatTurn: (role: "system", text: string) => HTMLDivElement;
   chatTurnWithAction: (label: string, onClick: () => void) => void;
   getCommentQuoted: (id: string) => string | undefined;
@@ -172,6 +174,12 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
     if (showing(docPath)) await deps.reloadActiveDoc();
   }
 
+  /** Approve on disk, saving the user's own unsaved edits first so the edit lands on the text they see. */
+  async function approveOnDisk(ids: { threadId: string; proposalId: string; docPath?: string }): Promise<unknown> {
+    if (showing(ids.docPath)) await deps.syncDocToDisk();
+    return deps.api.approveProposal(ids);
+  }
+
   /** Remove a proposal's inline diff decorations (strike + widget) from the editor. */
   function clearProposal(id: string): void {
     deps.getEditor()?.action((ctx) => {
@@ -222,7 +230,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
       {
         approveBtn: approve,
         rejectBtn: reject,
-        approveProposal: (ids) => deps.api.approveProposal(ids),
+        approveProposal: approveOnDisk,
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
         notify: deps.notify,
@@ -314,7 +322,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
       {
         approveBtn: approve,
         rejectBtn: reject,
-        approveProposal: (ids) => deps.api.approveProposal(ids),
+        approveProposal: approveOnDisk,
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
         notify: deps.notify,
@@ -504,7 +512,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
       {
         approveBtn: approve,
         rejectBtn: reject,
-        approveProposal: (ids) => deps.api.approveProposal(ids),
+        approveProposal: approveOnDisk,
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
         notify: deps.notify,
@@ -697,7 +705,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
       {
         approveBtn: diffApproveBtn,
         rejectBtn: diffRejectBtn,
-        approveProposal: (ids) => deps.api.approveProposal(ids),
+        approveProposal: approveOnDisk,
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
         notify: deps.notify,

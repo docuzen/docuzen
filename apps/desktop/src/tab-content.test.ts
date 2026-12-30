@@ -168,7 +168,7 @@ describe("HTML tabs on the real iframe surface", () => {
 
     await shell.activateTab(0); // A is loading again: Review / Resolve directives sync first
     await shell.syncActiveDocToDisk();
-    expect(saves.at(-1)).toEqual({ docPath: "/d/a.html", text: A });
+    expect(saves).toHaveLength(1); // nothing unsaved in A: nothing written
     await nav.commit();
     expect(frameDoc().body.textContent).toBe("alpha");
   });
@@ -179,6 +179,8 @@ describe("HTML tabs on the real iframe surface", () => {
     await nav.commit();
     frameDoc().body.querySelector("p")!.append(" [clock 12:00]"); // the page's script updates itself
     await shell.syncActiveDocToDisk();
+    expect(saves).toEqual([]);
+    await saveWorkingCopy();
     expect(saves.at(-1)!.text).toBe(A);
     await shell.openInTab("/d/b.html");
     await nav.commit();

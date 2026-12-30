@@ -311,6 +311,7 @@ export function initChat(deps: ChatDeps): ChatApi {
     routeProposal: deps.routeProposal,
     reloadActiveDoc: deps.reloadActiveDoc,
     clearProposal: (id) => deps.clearProposal(id),
+    syncDocToDisk: deps.syncDocToDisk,
     commentQuoted: (id) => comments.get(id)?.quoted,
     beginExclusiveTurn: (threadId, label) => beginExclusiveTurn(threadId, label),
     updateChatActions: () => updateChatActions(),

@@ -62,6 +62,7 @@ function setup(opts: { paragraphs?: string[]; htmlDoc?: Document } = {}) {
     getHtmlSurface: () => (opts.htmlDoc ? { doc: opts.htmlDoc } : null),
     renderPreviewText: (into: HTMLElement, text: string) => void (into.textContent = text),
     reloadActiveDoc: vi.fn(async () => {}),
+    syncDocToDisk: vi.fn(async () => {}),
     chatTurn: vi.fn(),
     chatTurnWithAction: vi.fn(),
     getCommentQuoted: () => undefined,
@@ -106,6 +107,7 @@ describe("H28: proposals belong to the document they came from", () => {
     await opening;
     expect(proposals.diffPanel.hidden).toBe(false);
     proposals.diffPanel.querySelector<HTMLButtonElement>(".diffapprove")!.click();
+    await settle();
     doc.path = "/d/b.md";
     expect(parkedApprove[0].params).toMatchObject({ docPath: "/d/a.md", proposalId: "c0001#p1" });
     parkedApprove[0].resolve();
@@ -117,6 +119,7 @@ describe("H28: proposals belong to the document they came from", () => {
     const { proposals, parkedApprove, deps, doc } = setup();
     const card = proposals.buildProposalWidget({ id: "c0001#p1", threadId: "c0001", newText: "x", rationale: "" });
     card.querySelector<HTMLButtonElement>(".approve")!.click();
+    await settle();
     doc.path = "/d/b.md";
     parkedApprove[0].resolve();
     await settle();
@@ -192,6 +195,14 @@ describe("a proposal's outcome is visible", () => {
     await settle();
     expect(deps.notify).toHaveBeenCalledWith("Could not approve the edit: the document changed since this edit was proposed");
     expect(approve.disabled).toBe(false);
+  });
+
+  it("approving saves the user's unsaved edits first", async () => {
+    const { proposals, api, deps } = setup();
+    const card = proposals.buildProposalWidget({ id: "c0001#p1", threadId: "c0001", newText: "x", rationale: "" });
+    card.querySelector<HTMLButtonElement>(".approve")!.click();
+    await settle();
+    expect(deps.syncDocToDisk.mock.invocationCallOrder[0]).toBeLessThan(api.approveProposal.mock.invocationCallOrder[0]);
   });
 
   it("deleting a comment takes only its own edits off the document", () => {
