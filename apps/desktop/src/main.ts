@@ -229,6 +229,7 @@ const chat = initChat({
   renderPreviewText,
   rawPreviewText,
   routeProposal: (e) => proposals.routeProposal(e),
+  clearProposal: (id) => proposals.clearProposal(id),
   reloadActiveDoc: () => shell.reloadActiveDoc(),
   // Save what the user sees before a document-wide pass reads the file (shell.ts owns which
   // text that is: the editor/iframe of the active tab, never a half-loaded page).
@@ -350,6 +351,7 @@ const proposals = initProposals({
   getEditor: () => editorRef,
   getHtmlSurface: () => htmlSurface,
   renderPreviewText,
+  notify: showDocNotice,
   reloadActiveDoc: shell.reloadActiveDoc,
   chatTurn: chat.chatTurn,
   chatTurnWithAction: chat.chatTurnWithAction,
@@ -397,6 +399,7 @@ const htmlSurfaceApi = initHtmlSurface({
   getCommentQuoted: chat.getCommentQuoted,
   registerBranchEntry: chat.registerBranchEntry,
   removeCommentEntry: chat.removeCommentEntry,
+  clearThreadProposals: proposals.clearThreadProposals,
   chatTurnWithAction: chat.chatTurnWithAction,
   handleResolveShortcut: chat.handleResolveShortcut,
   activateChatPane: chat.activateChatPane,

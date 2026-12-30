@@ -72,6 +72,11 @@ export function reportError(scope: string, e: unknown, log: (line: string) => vo
   log(`${scope} failed: ${String(e)}`);
 }
 
+/** An error's message without the `Error: ` prefix, for text shown to the user. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /**
  * Run an async call with the shared "busy while in flight, always settle"
  * shape. `run` is expected to have already flipped on whatever busy indicator
@@ -132,6 +137,8 @@ export interface ProposalActionDeps {
   approveProposal: (ids: ProposalActionIds) => Promise<unknown>;
   rejectProposal: (ids: ProposalActionIds) => Promise<unknown>;
   log: (line: string) => void;
+  /** Tell the user an approve/reject failed (the log is hidden by default). */
+  notify?: (message: string) => void;
   /** Runs on success, in place of the original inline body — owns its own log() call (see below). */
   onApproved: () => void | Promise<void>;
   onRejected: () => void | Promise<void>;
@@ -220,6 +227,7 @@ export function proposalActions(deps: ProposalActionDeps, ids: ProposalActionIds
       }
       for (const b of disableApprove) b.disabled = false;
       reportError("approve", err, deps.log);
+      deps.notify?.(`Could not approve the edit: ${errorText(err)}`);
     }
   };
 
@@ -238,6 +246,7 @@ export function proposalActions(deps: ProposalActionDeps, ids: ProposalActionIds
       }
       for (const b of disableReject) b.disabled = false;
       reportError("reject", err, deps.log);
+      deps.notify?.(`Could not reject the edit: ${errorText(err)}`);
     }
   };
 }

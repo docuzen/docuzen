@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { Annotation, AnnotationsFile, AnnotationType } from "./types.js";
 import { hadPaths } from "./paths.js";
+import { discardPendingProposals } from "./proposals.js";
 import { readJsonFile, updateJsonFile, withFileLock, writeJsonFile } from "./io.js";
 
 const empty = (): AnnotationsFile => ({ version: 1, annotations: [] });
@@ -116,13 +117,14 @@ export async function createAnnotation(
   }));
 }
 
-/** Remove an annotation and its thread/session files. No-op on missing files. */
+/** Remove an annotation, its thread/session files and its pending proposals. No-op on missing files. */
 export async function deleteAnnotation(docPath: string, id: string): Promise<void> {
   // Build (and so check) the file paths before changing anything.
   const paths = hadPaths(docPath);
   const threadFile = paths.threadFile(id);
   const sessionFile = paths.sessionFile(id);
   await removeAnnotation(docPath, id);
+  await discardPendingProposals(docPath, id);
   await rm(threadFile, { force: true });
   await rm(sessionFile, { force: true });
 }

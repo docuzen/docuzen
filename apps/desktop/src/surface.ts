@@ -112,6 +112,8 @@ export interface HtmlSurfaceDeps {
   /** shell.ts's right-rail un-collapse (Phase 11 T1). Called only from the selection popover's Comment button — NOT from persisted-annotation replay (renderLoaded/renderLoadedHtml), which is a data-load path, not a live user action; see shell.ts's sidebar-toggle section for the exception's full rationale. */
   uncollapseRightRail: () => void;
   removeCommentEntry: (id: string) => void;
+  /** proposals.ts: take a deleted thread's pending edits off the document. */
+  clearThreadProposals: (threadId: string) => void;
   chatTurnWithAction: (label: string, onClick: () => void) => void;
   handleResolveShortcut: (e: KeyboardEvent) => void;
   activateChatPane: (id: string, quoted: string) => void;
@@ -464,6 +466,7 @@ ${LONG_RANGE_CSS}
       if (deps.getDocPath() !== docPath) return;
     }
     removeAnnotationDecoration(id);
+    deps.clearThreadProposals(id);
     deps.removeCommentEntry(id);
   }
 
