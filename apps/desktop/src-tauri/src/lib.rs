@@ -150,7 +150,7 @@ pub fn run() {
                 .select_all()
                 .build()?;
 
-            let reload = MenuItemBuilder::with_id("reload", "Reload Window")
+            let reload = MenuItemBuilder::with_id("reload", "Reload Document")
                 .accelerator("CmdOrCtrl+R")
                 .build(handle)?;
             let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard Shortcuts")

@@ -2312,3 +2312,6 @@ textarea {
   overflow-x: auto;
   vertical-align: baseline;
 }
+
+/* ===== unsaved edits ===== */
+.tab.dirty .tname::before { content: "●"; margin-right: 0.35rem; font-size: 0.6rem; vertical-align: 0.1em; color: var(--accent, currentColor); }

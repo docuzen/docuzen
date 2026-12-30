@@ -1,14 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { hadPaths } from "./paths.js";
-import { updateJsonFile, withDocLock, writeDocument } from "./io.js";
+import { readFileIfExists, updateJsonFile, withDocLock, writeDocument } from "./io.js";
 import { isHtmlDoc } from "./doc-format.js";
 import { documentBody, replaceBody } from "./frontmatter.js";
 import { ensureDocuzenHidden } from "./hide.js";
 import { readManifest, writeManifest, initManifest, contentHash } from "./manifest.js";
 import { highestAnnotationSeq, readAnnotations } from "./annotations.js";
 import { readThread } from "./thread.js";
-import { snapshot, readVersion, readVersionAnnotations } from "./versions.js";
+import { latestVersionId, snapshot, readVersion, readVersionAnnotations } from "./versions.js";
 import type { Annotation, AnnotationsFile } from "./types.js";
 
 export interface OpenDocResult {
@@ -63,7 +63,18 @@ export async function openDoc(docPath: string): Promise<OpenDocResult> {
   return { text, annotations: withBodies, format };
 }
 
-/** Save the editor's body back to disk, preserving frontmatter, and snapshot a version. */
+/** The text of the newest version, if any. */
+async function latestVersionText(docPath: string): Promise<string | undefined> {
+  const id = await latestVersionId(docPath);
+  return id === null ? undefined : readVersion(docPath, id).catch(() => undefined);
+}
+
+/**
+ * Save the editor's body back to disk, preserving frontmatter, and snapshot a version.
+ * Text on disk that no version holds yet (the document as first opened, or a change made by
+ * another program) becomes a version before it is replaced. A document whose file was
+ * deleted is written again, with the frontmatter of its newest version.
+ */
 export async function saveDoc(
   docPath: string,
   text: string,
@@ -72,7 +83,12 @@ export async function saveDoc(
   return withDocLock(docPath, async () => {
     // HTML is written verbatim (no YAML frontmatter); markdown keeps whatever precedes
     // the body on disk (frontmatter the user put there themselves, a BOM) byte for byte.
-    const full = isHtmlDoc(docPath) ? text : replaceBody(await readFile(docPath, "utf8"), docPath, text);
+    const onDisk = await readFileIfExists(docPath);
+    const newest = await latestVersionText(docPath);
+    const full = isHtmlDoc(docPath) ? text : replaceBody(onDisk ?? newest ?? "", docPath, text);
+    if (onDisk !== undefined && onDisk !== full && onDisk !== newest) {
+      await snapshot(docPath, onDisk, { cause: "before-save", at: now });
+    }
     await writeDocument(docPath, full);
     await writeManifest(docPath, {
       version: 1,

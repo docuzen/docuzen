@@ -324,7 +324,7 @@ describe("Save and versions", () => {
     expect(log.join("\n")).toContain("saved");
   });
 
-  it("choosing an older version restores it and reloads the document from disk", async () => {
+  it("choosing an older version saves unsaved edits as a version, restores it and reloads from disk", async () => {
     const { shell, api } = setup({ versions });
     await shell.openInTab("/d/a.md");
     menu.fire("save");
@@ -336,7 +336,8 @@ describe("Save and versions", () => {
     await settle();
 
     expect(api.restoreVersion).toHaveBeenCalledWith({ docPath: "/d/a.md", versionId: "v0001" });
-    expect(api.saveDoc).not.toHaveBeenCalled();
+    expect(api.saveDoc).toHaveBeenCalledWith({ docPath: "/d/a.md", text: "# unsaved edits\n" });
+    expect(api.saveDoc.mock.invocationCallOrder[0]).toBeLessThan(api.restoreVersion.mock.invocationCallOrder[0]);
     expect(api.openDoc.mock.calls.length).toBeGreaterThan(opensBefore); // re-read from disk
     expect(shell.getCurrentMarkdown()).toBe("# doc on disk\n");
   });
@@ -581,6 +582,7 @@ describe("Save, Export and the version modals stay with their document", () => {
   it("opening the picker again (⌘S twice, or ⌘S then ⇧⌘E) cancels the first request instead of leaving it hanging", async () => {
     const { shell, api, log } = setup({ versions });
     await shell.openInTab("/d/a.md");
+    shell.onEditorMarkdownUpdated("# unsaved edits\n", "# doc on disk\n");
     vi.mocked(dialog.save).mockResolvedValueOnce("/out/a.hadz");
     menu.fire("save");
     await settle();

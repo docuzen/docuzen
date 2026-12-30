@@ -19,6 +19,8 @@ export interface ImproveDeps {
   rawPreviewText: (from: HTMLElement) => string;
   routeProposal: (e: RpcEvent) => boolean;
   reloadActiveDoc: () => Promise<void>;
+  /** Save the active document's unsaved edits: the agent reads the file. */
+  syncDocToDisk: () => Promise<void>;
   /** Take a proposal's review card off the document. */
   clearProposal: (id: string) => void;
   /** The highlighted passage of a comment thread (shown as the "before" text). */
@@ -97,8 +99,9 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
     let sawProposal = false;
     let proposedText = "";
     const outcome = await runStreamingTurn({
-      run: () =>
-        deps.api.improve(
+      run: async () => {
+        await deps.syncDocToDisk();
+        return deps.api.improve(
           { docPath: turn.docPath, threadId: id },
           (e) => {
             if (!turn.isCurrent()) return; // its document is no longer on screen
@@ -129,7 +132,8 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
               if (box.isConnected) chatTurnsEl.scrollTop = chatTurnsEl.scrollHeight;
             }
           },
-        ),
+        );
+      },
       onError: (e) => {
         status.stop();
         pnew.classList.remove("pending");
@@ -192,6 +196,7 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
       applyBtn.disabled = true;
       try {
         if (!proposalId) throw new Error("no proposal to approve");
+        if (deps.getDocPath() === docPath) await deps.syncDocToDisk();
         await deps.api.approveProposal({ docPath, threadId: id, proposalId });
         deps.log(`applied rewrite to ${id}`);
         box.remove();

@@ -16,6 +16,7 @@ docuzen is a desktop app for AI-native document review. You open a Markdown or H
 - **Document-wide review** — ask the agent to review the whole document and surface findings.
 - **`[[ ... ]]` directives** — leave inline instructions and have the agent resolve them.
 - **Version snapshots** — every accepted change is snapshotted; restore any prior version.
+- **Unsaved edits are kept** — edited tabs are marked, closing one asks first, and unsaved text comes back after a quit or crash. A file changed by another program is never overwritten without asking.
 - **Suggesting or Editing** — per document, choose whether agent edits wait for your approval or apply directly. Either way each one is recorded and versioned.
 - **Per-document settings** — harness, model, tool scope, edit mode, standing instructions, and web-search provider.
 - **Images** — drop or paste an image onto a markdown or HTML document (or **File → Insert Image…**); it is stored beside the review state in `.docuzen/<doc>.had/assets/` and linked from the document by a relative path.

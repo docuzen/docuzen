@@ -51,7 +51,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Annotation, EditHunk } from "@ai-native-doc/docd/protocol";
 import { baseHrefForDoc, type HtmlSurface } from "./html-surface.js";
-import { wireModal, reportError } from "./ui.js";
+import { confirmAction, errorText, wireModal, reportError } from "./ui.js";
 import type { DocdApi } from "./session.js";
 import type { ThreadNode } from "@ai-native-doc/docd/protocol";
 import { initDocPath } from "./status-path.js";
@@ -59,6 +59,7 @@ import { initSettings } from "./shell-settings.js";
 import { initVersions } from "./shell-versions.js";
 import { activeIndexAfterClose } from "./tab-model.js";
 import { LOST_CONNECTION_MESSAGE } from "./rpc.js";
+import { mergeEdits, readDraft, writeDraft } from "./unsaved-edits.js";
 
 /** Mirrors editor.ts's `LoadedAnno` — see this file's header (same policy as surface.ts). */
 type LoadedAnno = Annotation & { body?: string; parent?: string };
@@ -76,6 +77,8 @@ interface ProposalView {
 export interface ShellDeps {
   api: DocdApi;
   log: (line: string) => void;
+  /** A short message over the document (the log is hidden by default). */
+  notify: (message: string) => void;
   getEditor: () => Editor | null;
   getHtmlSurface: () => HtmlSurface | null;
   /** The milkdown mount point (`#editor`), shared with editor.ts/surface.ts (same DOM node). */
@@ -138,6 +141,7 @@ export interface ShellApi {
   closeTab(idx: number): Promise<void>;
   restoreTabSession(): Promise<boolean>;
   showEmptyState(): void;
+  /** Re-read the active document from disk, keeping any unsaved edits. */
   reloadActiveDoc(): Promise<void>;
   getTabCount(): number;
   /** The active tab's docPath/format — backs the session store's delegate (see file header). `undefined`/`"markdown"` when no tab is active. */
@@ -217,17 +221,57 @@ export function initShell(deps: ShellDeps): ShellApi {
     if (tabs[activeIdx] !== tab) return void deps.log("save canceled — another document is active");
     try {
       if (sel === "current") {
-        captureActiveEdits(); // the editor/iframe as it is now, not the 200 ms-late listener's copy
-        const r = await deps.api.saveDoc({ docPath, text: tab.markdown });
-        deps.log(`saved ✅ (snapshot ${r.version})`);
+        if (!(await settleDiskChange(tab))) return void deps.log("save canceled");
+        const version = await saveTab(tab);
+        deps.log(`saved ✅ (snapshot ${version})`);
+        deps.notify(`Saved ${tab.name}`);
       } else {
+        // The working copy becomes a version first, so restoring never costs unsaved edits.
+        if (isDirty(tab)) await saveTab(tab);
         await deps.api.restoreVersion({ docPath, versionId: sel });
-        await reloadTab(tab);
+        await reloadTab(tab, true);
         deps.log(`restored ${sel} as current ✅`);
+        deps.notify(`Restored ${sel}`);
       }
     } catch (e) {
       deps.log(`save FAILED: ${String(e)}`);
+      deps.notify(`Could not save ${tab.name}: ${errorText(e)}`);
     }
+  }
+
+  /** Write the tab's text to disk. An unedited document is written back exactly as it was read. */
+  async function saveTab(tab: Tab): Promise<string> {
+    const live = liveText(tab);
+    const text = live === tab.base ? tab.disk : live;
+    const { version } = await deps.api.saveDoc({ docPath: tab.docPath, text });
+    // Text typed while the save was in flight stays unsaved: it differs from `base`.
+    tab.base = live;
+    tab.disk = text;
+    tab.toldDisk = undefined;
+    noteEdits(tab);
+    return version;
+  }
+
+  /**
+   * Before a Save: if another program changed the file since it was read, load it (nothing
+   * unsaved here) or ask before replacing it. False cancels the save.
+   */
+  async function settleDiskChange(tab: Tab): Promise<boolean> {
+    let onDisk: string;
+    try {
+      onDisk = (await deps.api.openDoc({ docPath: tab.docPath })).text;
+    } catch {
+      return true; // the file is gone or unreadable: the save itself recreates it or says why not
+    }
+    if (onDisk === tab.disk || onDisk === liveText(tab)) return true;
+    if (!isDirty(tab)) {
+      await reloadTab(tab);
+      deps.notify(`${tab.name} had changed on disk. The new text is loaded; there was nothing to save.`);
+      return false;
+    }
+    return confirmAction(
+      `${tab.name} was changed by another program since you opened it. Replace it with your text? The text on disk is kept as a version.`,
+    );
   }
 
   async function doExport(): Promise<void> {
@@ -240,8 +284,6 @@ export function initShell(deps: ShellDeps): ShellApi {
     const sel = await openVersionPicker("Export selected", "editor contents — saved, then exported");
     if (!sel) return void deps.log("export canceled");
     if (tabs[activeIdx] !== tab) return void deps.log("export canceled — another document is active");
-    if (sel === "current") captureActiveEdits(); // while this tab's surface still shows it
-    const text = tab.markdown;
     const base = (docPath.split("/").pop() ?? "document").replace(/\.[^.]+$/, "");
     let outPath: string | null;
     try {
@@ -256,12 +298,17 @@ export function initShell(deps: ShellDeps): ShellApi {
     if (!outPath) return void deps.log("export canceled");
     try {
       const params: { docPath: string; outPath: string; versionId?: string } = { docPath, outPath };
-      if (sel === "current") await deps.api.saveDoc({ docPath, text });
-      else params.versionId = sel;
+      if (sel !== "current") params.versionId = sel;
+      else if (isDirty(tab)) {
+        if (!(await settleDiskChange(tab))) return void deps.log("export canceled");
+        await saveTab(tab);
+      }
       const r = await deps.api.exportHadz(params);
       deps.log(`exported ✅ → ${r.path}`);
+      deps.notify(`Exported ${r.path.split("/").pop()}`);
     } catch (e) {
       deps.log(`export FAILED: ${String(e)}`);
+      deps.notify(`Could not export ${tab.name}: ${errorText(e)}`);
     }
   }
 
@@ -303,14 +350,16 @@ export function initShell(deps: ShellDeps): ShellApi {
     try {
       await deps.api.createDoc({ docPath });
     } catch (e) {
-      return void reportError("new document", e, deps.log);
+      reportError("new document", e, deps.log);
+      return void deps.notify(`Could not create the document: ${errorText(e)}`);
     }
     deps.log(`created ${docPath}`);
+    writeDraft(docPath, undefined); // unsaved edits to a file this one replaced are not its own
     // Replacing a file that is already open: show the new content in its tab.
     const existing = tabs.findIndex((t) => t.docPath === docPath);
     if (existing >= 0) {
       await activateTab(existing);
-      return void (await reloadActiveDoc());
+      return void (await reloadTab(tabs[existing], true)); // the save dialog already asked about replacing it
     }
     await openInTab(docPath);
   }
@@ -335,10 +384,19 @@ export function initShell(deps: ShellDeps): ShellApi {
   }
 
   const externalOpenIo: ExternalOpenIo = {
-    importHadz: (p) => deps.api.importHadz(p),
+    importHadz: async (p) => {
+      const r = await deps.api.importHadz(p);
+      const tab = tabs.find((t) => t.docPath === r.docPath);
+      if (tab) await reloadTab(tab); // the import replaced a file that is already open
+      else writeDraft(r.docPath, undefined);
+      return r;
+    },
     openInTab,
     log: deps.log,
-    reportError: (scope, e) => reportError(scope, e, deps.log),
+    reportError: (scope, e) => {
+      reportError(scope, e, deps.log);
+      deps.notify(`Could not import the bundle: ${errorText(e)}`);
+    },
   };
 
   async function takePendingOpens(): Promise<string[]> {
@@ -377,7 +435,7 @@ export function initShell(deps: ShellDeps): ShellApi {
       else if (e.payload === "export") void doExport();
       else if (e.payload === "close") void closeTab(activeIdx);
       else if (e.payload === "settings") void openSettings();
-      else if (e.payload === "reload") void reloadActiveDoc();
+      else if (e.payload === "reload") void doReload();
       else if (e.payload === "shortcuts") openShortcuts();
       else if (e.payload === "resolve-directives") void deps.runResolveDirectives();
     });
@@ -526,6 +584,10 @@ export function initShell(deps: ShellDeps): ShellApi {
   async function editFromVersion(versionId: string, body: string, docPath: string): Promise<void> {
     const tab = tabs[activeIdx];
     if (!tab || tab.docPath !== docPath) return void deps.log(`edit from ${versionId} skipped — ${docPath} is not the active document`);
+    if (isDirty(tab)) {
+      if (!(await confirmAction(`Replace your unsaved edits to ${tab.name} with ${versionId}?`))) return;
+      if (tabs[activeIdx] !== tab) return;
+    }
     tab.markdown = body; // replace the current working copy (not yet on disk)
     await activateTab(activeIdx, false); // the surfaces still show the old body; don't capture it back
     deps.log(`editing from ${versionId} — Save to keep it`);
@@ -555,6 +617,18 @@ export function initShell(deps: ShellDeps): ShellApi {
      * read it through `liveText`.
      */
     markdown: string;
+    /**
+     * What the text reads as with nothing edited. For markdown that is the editor's own
+     * serialization of the file, which can differ from the file's bytes (list markers,
+     * blank lines), so opening a document never counts as editing it.
+     */
+    base: string;
+    /** The file's text as last read or written. */
+    disk: string;
+    /** A newer text on disk the user was already told about. */
+    toldDisk?: string;
+    /** It has been on screen, so its text was not read from disk just now. */
+    shown?: boolean;
   }
   const tabs: Tab[] = [];
   let activeIdx = -1;
@@ -673,6 +747,7 @@ export function initShell(deps: ShellDeps): ShellApi {
     tabs.forEach((tab, i) => {
       const row = document.createElement("div");
       row.className = `tab${i === activeIdx ? " active" : ""}`;
+      markRow(row, tab);
       const name = document.createElement("span");
       name.className = "tname";
       name.textContent = tab.name; // textContent, not innerHTML: file names are untrusted
@@ -689,6 +764,50 @@ export function initShell(deps: ShellDeps): ShellApi {
       tabsEl.appendChild(row);
     });
   }
+
+  function markRow(row: HTMLElement, tab: Tab): void {
+    const dirty = isDirty(tab);
+    row.classList.toggle("dirty", dirty);
+    row.title = dirty ? `${tab.docPath} — unsaved edits` : tab.docPath;
+  }
+
+  /** The tab's text changed, or was saved: refresh its unsaved mark and its draft. */
+  function noteEdits(tab: Tab): void {
+    if (!tabs.includes(tab)) return; // closed while a save was in flight
+    const row = tabsEl.children[tabs.indexOf(tab)] as HTMLElement | undefined;
+    if (row) markRow(row, tab);
+    keepDraft(tab);
+  }
+
+  let draftFailureTold = false;
+  /** Keep the tab's unsaved text in local storage, so a quit or crash does not lose it. */
+  function keepDraft(tab: Tab): void {
+    const text = liveText(tab);
+    if (writeDraft(tab.docPath, text === tab.base ? undefined : { text, disk: tab.disk })) return;
+    deps.log(`draft of ${tab.docPath} not kept: storage is full or unavailable`);
+    if (draftFailureTold) return;
+    draftFailureTold = true;
+    deps.notify("Unsaved edits can't be backed up on this Mac. Save before you quit.");
+  }
+  window.addEventListener("beforeunload", () => {
+    const tab = tabs[activeIdx];
+    if (tab) keepDraft(tab); // the last keystrokes, before the debounced listener saw them
+  });
+
+  // Another program may have changed the file while the app was in the background. Only say
+  // so: loading it now would close the open discussion and drop comment drafts.
+  window.addEventListener("focus", () => {
+    const tab = tabs[activeIdx];
+    if (!tab) return;
+    void deps.api.openDoc({ docPath: tab.docPath }).then(
+      ({ text }) => {
+        if (tabs[activeIdx] !== tab || text === tab.disk || text === tab.toldDisk) return;
+        tab.toldDisk = text;
+        deps.notify(`${tab.name} changed on disk. Press ⌘R to load the new text.`);
+      },
+      () => {}, // unreachable or gone: the next action on it reports that
+    );
+  });
 
   function resetDocumentViewport(): void {
     docEl.scrollTop = 0;
@@ -708,16 +827,26 @@ export function initShell(deps: ShellDeps): ShellApi {
    * review mode the page's own scripts may have changed its DOM, which is not an edit).
    */
   function liveText(tab: Tab): string {
-    if (tab !== tabs[activeIdx] || shownDocPath !== tab.docPath) return tab.markdown;
+    if (!isShown(tab)) return tab.markdown;
     if (tab.format === "html") return deps.getHtmlSurface()?.editedHtmlFor(tab.docPath) ?? tab.markdown;
     const md: unknown = deps.getEditor()?.action(getMarkdown());
     return typeof md === "string" ? md : tab.markdown;
   }
 
+  /** The surfaces hold `tab`'s text (see shownDocPath). */
+  function isShown(tab: Tab): boolean {
+    return tab === tabs[activeIdx] && shownDocPath === tab.docPath;
+  }
+  function isDirty(tab: Tab): boolean {
+    return liveText(tab) !== tab.base;
+  }
+
   /** Store the active tab's live text in it (before its surface is reused, saved or exported). */
   function captureActiveEdits(): void {
     const tab = tabs[activeIdx];
-    if (tab) tab.markdown = liveText(tab);
+    if (!tab) return;
+    tab.markdown = liveText(tab);
+    keepDraft(tab);
   }
 
   // Document content is stored verbatim per tab: markdown bodies feed Milkdown; HTML
@@ -757,6 +886,8 @@ export function initShell(deps: ShellDeps): ShellApi {
   async function activateTab(idx: number, capture = true): Promise<void> {
     if (idx < 0 || idx >= tabs.length || !deps.getEditor()) return;
     if (capture) captureActiveEdits();
+    const sameDoc = shownDocPath === tabs[idx].docPath; // a reload keeps the reader's place
+    const scrollTop = docEl.scrollTop;
     deps.clearAnnotationUndo(); // annotation-undo doesn't carry across document switches
     deps.clearSearchHighlights(); // search overlays are per rendered document, not persisted tab state
     const seq = ++activationSeq;
@@ -764,6 +895,8 @@ export function initShell(deps: ShellDeps): ShellApi {
     const tab = tabs[idx];
     if (tab.docPath !== shownDocPath) closeDocModals();
     shownDocPath = tab.docPath;
+    const seenBefore = tab.shown;
+    tab.shown = true;
     deps.notifySessionActive(tab.docPath, tab.format); // keeps the store's view/listeners in sync
     setWindowTitle(`${tab.name} — docuzen`);
     setDocPath(tab.docPath);
@@ -781,6 +914,7 @@ export function initShell(deps: ShellDeps): ShellApi {
       // `true` = a fresh editor state rather than an edit of the old one: the swap is not an
       // undo step (⌘Z right after switching must never bring back the other tab's text), and
       // the listener's pending 200 ms report about the old text is dropped with the old state.
+      const unedited = tab.markdown === tab.base;
       editor.action(replaceAll(tab.markdown, true));
       editor.action((ctx) => {
         const view: EditorView = ctx.get(editorViewCtx);
@@ -788,9 +922,11 @@ export function initShell(deps: ShellDeps): ShellApi {
         view.dispatch(view.state.tr.setMeta(deps.proposalKey, "clear"));
         view.dispatch(view.state.tr.setMeta(deps.searchKey, "clear"));
       });
+      if (unedited) tab.base = tab.markdown = liveText(tab);
       if (deps.searchIsOpen() && deps.searchState.query.trim()) deps.refreshMarkdownSearch(false, false);
     }
     renderTabBar();
+    keepDraft(tab);
     saveTabSession();
     // Read this doc's default model BEFORE rendering cards so their pickers default
     // to it. Failure is non-fatal — defaultModelKey falls back to "" (sidecar default).
@@ -801,13 +937,17 @@ export function initShell(deps: ShellDeps): ShellApi {
     // surface gets its own annotation layer in Phase 2; skip the editor-projection
     // path here so it doesn't run against the wrong surface.
     if (tab.format === "html") {
-      resetDocumentViewport();
+      if (!sameDoc) {
+        resetDocumentViewport();
+        if (seenBefore || isDirty(tab)) await loadIfChangedOnDisk(tab, seq);
+      }
       return;
     }
     // annotations persist on the backend; re-fetch + render for the active doc
     try {
       const opened = await deps.api.openDoc({ docPath: tab.docPath });
       if (!isCurrentActivation(seq, tab)) return;
+      if (!sameDoc && (await loadIfChangedOnDisk(tab, seq, opened.text))) return;
       if (opened.annotations.length) deps.renderLoaded(opened.annotations);
     } catch (e) {
       if (!isCurrentActivation(seq, tab)) return;
@@ -847,7 +987,24 @@ export function initShell(deps: ShellDeps): ShellApi {
       if (!isCurrentActivation(seq, tab)) return;
       reportError("load proposals", e, deps.log);
     }
-    resetDocumentViewport();
+    if (sameDoc) docEl.scrollTop = scrollTop;
+    else resetDocumentViewport();
+  }
+
+  /**
+   * A tab just shown may be behind its file: an agent edit applied, or another program wrote
+   * it, while the tab was in the background. Bring it up to date. True when it was reloaded.
+   */
+  async function loadIfChangedOnDisk(tab: Tab, seq: number, onDisk?: string): Promise<boolean> {
+    try {
+      const text = onDisk ?? (await deps.api.openDoc({ docPath: tab.docPath })).text;
+      if (!isCurrentActivation(seq, tab) || text === tab.disk) return false;
+      if (text === tab.toldDisk && isDirty(tab)) return false; // could not be merged; already said so
+      await reloadTab(tab);
+      return true;
+    } catch {
+      return false; // the caller's own read of the document reports it
+    }
   }
 
   /** Read the per-doc default model key from getSettings().model. */
@@ -870,7 +1027,15 @@ export function initShell(deps: ShellDeps): ShellApi {
     const existing = tabs.findIndex((t) => t.docPath === path);
     if (existing >= 0) return existing;
     const format = opened.format === "html" ? "html" : "markdown";
-    tabs.push({ docPath: path, name: path.split("/").pop() ?? path, format, markdown: tabContent(opened.text, format) });
+    const text = tabContent(opened.text, format);
+    const tab: Tab = { docPath: path, name: path.split("/").pop() ?? path, format, markdown: text, base: text, disk: text };
+    const draft = readDraft(path);
+    if (draft && draft.text !== text) {
+      Object.assign(tab, { markdown: draft.text, base: draft.disk, disk: draft.disk });
+      deps.log(`restored unsaved edits to ${path}`);
+      deps.notify(`Restored your unsaved edits to ${tab.name}`);
+    }
+    tabs.push(tab);
     unrestoredTabs = unrestoredTabs.filter((s) => s.docPath !== path);
     deps.log(`opened ${path}`);
     return tabs.length - 1;
@@ -888,11 +1053,19 @@ export function initShell(deps: ShellDeps): ShellApi {
       saveTabSession();
     } catch (e) {
       reportError("open", e, deps.log);
+      deps.notify(`Could not open ${path.split("/").pop()}: ${errorText(e)}`);
     }
   }
 
   async function closeTab(idx: number): Promise<void> {
     if (idx < 0 || idx >= tabs.length) return;
+    const tab = tabs[idx];
+    if (isDirty(tab)) {
+      if (!(await confirmAction(`Close ${tab.name} without saving? Your unsaved edits will be lost.`))) return;
+      idx = tabs.indexOf(tab); // other tabs may have opened or closed while the question was up
+      if (idx < 0) return;
+    }
+    writeDraft(tab.docPath, undefined);
     const wasActive = idx === activeIdx;
     const next = activeIndexAfterClose(activeIdx, idx, tabs.length);
     const [closed] = tabs.splice(idx, 1);
@@ -960,43 +1133,77 @@ export function initShell(deps: ShellDeps): ShellApi {
     return true;
   }
 
-  /** Re-fetch the active doc from disk and re-render (after an applied edit). */
+  /** View ▸ Reload Document: the file as it is on disk, after asking about unsaved edits. */
+  async function doReload(): Promise<void> {
+    const tab = tabs[activeIdx];
+    if (!tab) return;
+    if (isDirty(tab) && !(await confirmAction(`Reload ${tab.name} from disk? Your unsaved edits will be lost.`))) return;
+    await reloadTab(tab, true);
+  }
+
+  /** Re-fetch the active doc from disk and re-render (after an applied edit), keeping unsaved edits. */
   async function reloadActiveDoc(): Promise<void> {
     const tab = tabs[activeIdx];
     if (tab) await reloadTab(tab);
   }
 
-  /** Re-read `tab` from disk. Re-rendered if still active; otherwise it shows the fresh text when next activated. */
-  async function reloadTab(tab: Tab): Promise<void> {
+  /**
+   * Re-read `tab` from disk. Re-rendered if still active; otherwise it shows the fresh text
+   * when next activated. Unsaved edits are merged into the new text; when both changed the
+   * same place the user's text stays and they are told. `discard` drops them instead.
+   */
+  async function reloadTab(tab: Tab, discard = false): Promise<void> {
     try {
       const opened = await deps.api.openDoc({ docPath: tab.docPath });
       if (!tabs.includes(tab)) return; // closed meanwhile
       const format = opened.format === "html" ? "html" : "markdown";
       tab.format = format;
-      tab.markdown = tabContent(opened.text, format);
-      if (tabs[activeIdx] !== tab) return;
+      const text = tabContent(opened.text, format);
+      const live = liveText(tab); // read after the await: it includes what was typed meanwhile
+      if (discard || live === tab.base || live === text) {
+        Object.assign(tab, { markdown: text, base: text, disk: text });
+      } else if (text === tab.disk) {
+        tab.markdown = live; // only the review state changed; the edits stay unsaved
+      } else {
+        const merged = mergeEdits(tab.base, live, text);
+        if (merged === null) {
+          tab.markdown = live;
+          tab.toldDisk = text;
+          deps.notify(`${tab.name} changed on disk where you have unsaved edits. Your text is kept; saving it keeps the other text as a version.`);
+        } else {
+          Object.assign(tab, { markdown: merged, base: text, disk: text });
+        }
+      }
+      // For the active tab, activateTab does this once the surface shows the new text.
+      if (tabs[activeIdx] !== tab) return void keepDraft(tab);
       await activateTab(activeIdx, false); // the surfaces still show the pre-edit doc; keep the fresh text
       saveTabSession();
     } catch (e) {
       reportError("reload", e, deps.log);
+      deps.notify(`Could not reload ${tab.name}: ${errorText(e)}`);
     }
   }
 
   /**
    * Save the active document's current text so a document-wide agent pass (Review, Resolve
    * directives), which reads the file, sees what the user sees, including just-typed
-   * [[ … ]] directives. The sidecar keeps no new version when nothing changed.
+   * [[ … ]] directives. Nothing is written when nothing is unsaved, or when the file has
+   * changed underneath: the pass then works on the text on disk.
    */
   async function syncActiveDocToDisk(): Promise<void> {
     const tab = tabs[activeIdx];
     if (!tab) return;
-    captureActiveEdits();
-    const text = tab.markdown;
-    if (!text) return;
+    if (!isDirty(tab) || !liveText(tab)) return;
     try {
-      await deps.api.saveDoc({ docPath: tab.docPath, text });
+      const onDisk = await deps.api.openDoc({ docPath: tab.docPath }).then((r) => r.text, () => tab.disk);
+      if (onDisk !== tab.disk) {
+        deps.notify(`${tab.name} changed on disk. Your unsaved edits were not saved, so the agent works on the text on disk.`);
+        return;
+      }
+      await saveTab(tab);
     } catch (e) {
       reportError("autosave", e, deps.log);
+      deps.notify(`Could not save ${tab.name}: ${errorText(e)}`);
     }
   }
 
@@ -1011,6 +1218,7 @@ export function initShell(deps: ShellDeps): ShellApi {
     const live: unknown = deps.getEditor()?.action(getMarkdown());
     if (typeof live === "string" && live !== md) return;
     tab.markdown = md;
+    noteEdits(tab);
     if (md !== prev) {
       deps.clearAnnotationUndo(); // a real text edit takes over the undo chord
       deps.log(`edited (${md.length} chars)`);
@@ -1030,7 +1238,9 @@ export function initShell(deps: ShellDeps): ShellApi {
   }
   function markActiveHtmlTabDirty(): void {
     const tab = tabs[activeIdx];
-    if (tab?.format === "html") deps.getHtmlSurface()?.markEdited(tab.docPath);
+    if (tab?.format !== "html") return;
+    deps.getHtmlSurface()?.markEdited(tab.docPath);
+    noteEdits(tab);
   }
 
   return {
