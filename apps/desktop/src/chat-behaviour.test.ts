@@ -42,6 +42,7 @@ function fakeApi() {
     resolveDirectives: parked("resolveDirectives"),
     cancelTurn: vi.fn(async () => ({ ok: true })),
     approveProposal: vi.fn(async () => ({ ok: true })),
+    rejectProposal: vi.fn(async () => ({ ok: true })),
     saveComment: vi.fn(async () => ({ ok: true })),
     resolveComment: vi.fn(async () => ({ ok: true })),
     listThreads: vi.fn(async () => []),
@@ -471,6 +472,22 @@ describe("Improve", () => {
     await done;
     return ctx;
   }
+
+  it("Reject on a finished rewrite is recorded, so the agent is told and it does not stay pending", async () => {
+    const { api, deps } = await improveWith({ newText: "tight sentence", proposalId: "c0001#p1" });
+    $<HTMLButtonElement>("#chatTurns .proposal .preject").click();
+    await settle();
+    expect(api.rejectProposal).toHaveBeenCalledWith({ docPath: "/d/plan.md", threadId: "c0001", proposalId: "c0001#p1" });
+    expect(deps.clearProposal).toHaveBeenCalledWith("c0001#p1");
+    expect($("#chatTurns .proposal")).toBeNull();
+  });
+
+  it("Dismiss on an already applied rewrite rejects nothing", async () => {
+    const { api } = await improveWith({ newText: "tight sentence", proposalId: "c0001#p1", applied: true });
+    $<HTMLButtonElement>("#chatTurns .proposal .preject").click();
+    await settle();
+    expect(api.rejectProposal).not.toHaveBeenCalled();
+  });
 
   it("Suggesting mode: shows the rewrite with an Apply button that approves the proposal", async () => {
     const { api, deps } = await improveWith({ newText: "tight sentence", proposalId: "c0001#p1" });

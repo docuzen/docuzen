@@ -6,7 +6,7 @@
 import type { RpcEvent } from "@ai-native-doc/docd/protocol";
 import type { DocdApi } from "./session.js";
 import type { HtmlSnippetPreviewContext } from "./html-snippet-preview.js";
-import { alreadyResolvedStatus, reportError, runStreamingTurn } from "./ui.js";
+import { alreadyResolvedStatus, errorText, reportError, runStreamingTurn } from "./ui.js";
 import { startWaitStatus } from "./wait-status.js";
 import type { ExclusiveTurn } from "./send-queue.js";
 
@@ -19,6 +19,8 @@ export interface ImproveDeps {
   rawPreviewText: (from: HTMLElement) => string;
   routeProposal: (e: RpcEvent) => boolean;
   reloadActiveDoc: () => Promise<void>;
+  /** Take a proposal's review card off the document. */
+  clearProposal: (id: string) => void;
   /** The highlighted passage of a comment thread (shown as the "before" text). */
   commentQuoted: (id: string) => string | undefined;
   /** One agent turn per thread, bound to its document: see chat.ts's beginExclusiveTurn. */
@@ -72,7 +74,18 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
     pnew.classList.add("pending");
     const status = startWaitStatus(pnew, "Waiting for the model…");
     const applyBtn = box.querySelector<HTMLButtonElement>(".papply")!;
-    box.querySelector<HTMLButtonElement>(".preject")!.addEventListener("click", () => box.remove());
+    // Rejecting is recorded, so the agent is told on the next message and the rewrite does not
+    // stay pending. Until the rewrite is saved as a proposal there is only the box to dismiss.
+    let rejectSaved: (() => Promise<unknown>) | null = null;
+    box.querySelector<HTMLButtonElement>(".preject")!.addEventListener("click", () => {
+      box.remove();
+      rejectSaved?.().then(
+        () => deps.log("rejected — the agent will be told on your next message"),
+        (e) => {
+          if (!alreadyResolvedStatus(e)) reportError("reject", e, deps.log);
+        },
+      );
+    });
     if (turn.isShown()) {
       chatEmptyEl.hidden = true;
       chatTurnsEl.appendChild(box);
@@ -168,6 +181,12 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
     const reloadIfShowing = async (): Promise<void> => {
       if (deps.getDocPath() === docPath) await deps.reloadActiveDoc();
     };
+    if (proposalId) {
+      rejectSaved = async () => {
+        await deps.api.rejectProposal({ docPath, threadId: id, proposalId });
+        if (deps.getDocPath() === docPath) deps.clearProposal(proposalId);
+      };
+    }
     applyBtn.disabled = false;
     applyBtn.addEventListener("click", async () => {
       applyBtn.disabled = true;
@@ -186,8 +205,7 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
         // "already approved" → the same success continuation as above (remove the box,
         // reload to pick up the applied rewrite); "already rejected" → just remove the
         // box (no reload — nothing was applied). The button stays disabled either way:
-        // the box is being torn down, not retried. (This box's Reject stays client-side
-        // only — documented phase-3 tech debt, deliberately untouched here.)
+        // the box is being torn down, not retried.
         const resolved = alreadyResolvedStatus(e);
         if (resolved) {
           deps.log(`proposal already ${resolved} — removing the stale card`);
@@ -196,6 +214,9 @@ export function initImprove(deps: ImproveDeps): ImproveApi {
           return;
         }
         reportError("apply", e, deps.log);
+        let err = box.querySelector<HTMLDivElement>(".perror");
+        if (!err) box.append((err = Object.assign(document.createElement("div"), { className: "perror" })));
+        err.textContent = `⚠ Could not apply the rewrite: ${errorText(e)}`;
         applyBtn.disabled = false;
       }
     });

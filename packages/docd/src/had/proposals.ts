@@ -14,9 +14,8 @@ export interface Proposal {
   fullText?: string;
   /**
    * SHA-256 of the (frontmatter-stripped) doc body when the proposal was made. Approval
-   * compares it to the current body and refuses to apply if the doc drifted — so a stale
-   * full rewrite can't silently clobber intervening edits, and hunks can't apply against
-   * a body the agent never saw. Absent on legacy proposals (guard skipped for those).
+   * compares it to the current body: if the doc drifted, a full rewrite is refused (it would
+   * clobber the intervening edits) and hunks apply only where their text is unambiguous. Absent on legacy proposals (guard skipped for those).
    */
   baseHash?: string;
   rationale: string;
@@ -92,6 +91,16 @@ export async function updateProposal(
     const idx = f.proposals.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error(`proposal not found: ${id}`);
     f.proposals[idx] = { ...f.proposals[idx], ...patch };
+    return { next: f, result: undefined };
+  });
+}
+
+/** Reject a deleted thread's pending proposals: nobody is left to review them or to be told. */
+export async function discardPendingProposals(docPath: string, threadId: string): Promise<void> {
+  await updateJsonFile(hadPaths(docPath).proposals, empty, (f) => {
+    const pending = f.proposals.filter((p) => p.threadId === threadId && p.status === "pending");
+    if (!pending.length) return { result: undefined };
+    for (const p of pending) Object.assign(p, { status: "rejected", delivered: true });
     return { next: f, result: undefined };
   });
 }

@@ -231,12 +231,15 @@ export class ProposalService {
     const raw = await readFile(docPath, "utf8");
     const htmlDoc = isHtmlDoc(docPath);
     const { head, body } = splitDocument(raw, docPath);
-    // Staleness compare-and-swap: if the body drifted since the proposal was made, refuse
-    // rather than clobber the intervening edits (a full rewrite would overwrite the whole
-    // body; hunks would apply against text the agent never saw). Legacy proposals have no
-    // baseHash, so the guard is skipped for them. `allowDrift` (Editing mode, hunks only)
-    // relies on the hunks' own text matching instead — see `settle`.
-    if (!opts.allowDrift && p.baseHash !== undefined && bodyHash(body) !== p.baseHash) {
+    // Staleness check: the body drifted since the proposal was made. A full rewrite is
+    // refused: it would overwrite the intervening edits. Targeted hunks still apply when
+    // each one's text is in the body exactly once, so there is no doubt it is the passage
+    // the reviewer saw. Without that, approving one finding of a review would block all the
+    // others (approving is itself a change). Legacy proposals have no baseHash, so the guard
+    // is skipped for them. `allowDrift` (Editing mode, hunks only) relies on the hunks' own
+    // text matching instead — see `settle`.
+    const drifted = p.baseHash !== undefined && bodyHash(body) !== p.baseHash;
+    if (drifted && !opts.allowDrift && !(p.fullText === undefined && hunksUnambiguous(body, p.edits))) {
       throw new Error(
         "the document changed since this edit was proposed — discard it and ask the agent again",
       );
@@ -405,6 +408,15 @@ export function applyHunks(body: string, edits: EditHunk[]): string {
     out = out.slice(0, r.start) + r.newText + out.slice(r.end);
   }
   return out;
+}
+
+/** Every hunk's `oldText` occurs exactly once in `body` (overlapping repeats count as repeats). */
+function hunksUnambiguous(body: string, edits: EditHunk[]): boolean {
+  return edits.every((h) => {
+    if (h.oldText.length === 0) return false;
+    const at = body.indexOf(h.oldText);
+    return at >= 0 && body.indexOf(h.oldText, at + 1) < 0;
+  });
 }
 
 function assertHtmlHunksSafe(edits: EditHunk[]): void {

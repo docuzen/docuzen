@@ -55,6 +55,7 @@ function setup(opts: { paragraphs?: string[]; htmlDoc?: Document } = {}) {
   const deps = {
     api: withDocPath,
     log: vi.fn(),
+    notify: vi.fn(),
     getDocPath: () => doc.path,
     getFormat: () => (opts.htmlDoc ? "html" : "markdown"),
     getEditor: () => editor,
@@ -176,5 +177,30 @@ describe("L14: locating a proposal that cannot be struck inline", () => {
     const card = iframeDoc.querySelector("[data-had-proposal]")!;
     expect(card.parentElement!.textContent).toContain("Some bold text");
     expect(iframeDoc.body.lastElementChild).not.toBe(card);
+  });
+});
+
+describe("a proposal's outcome is visible", () => {
+  it("a refused approve tells the user why and leaves the card usable", async () => {
+    const { proposals, api, deps } = setup();
+    api.approveProposal.mockImplementationOnce(async () => {
+      throw new Error("the document changed since this edit was proposed");
+    });
+    const card = proposals.buildProposalWidget({ id: "c0001#p1", threadId: "c0001", newText: "x", rationale: "" });
+    const approve = card.querySelector<HTMLButtonElement>(".approve")!;
+    approve.click();
+    await settle();
+    expect(deps.notify).toHaveBeenCalledWith("Could not approve the edit: the document changed since this edit was proposed");
+    expect(approve.disabled).toBe(false);
+  });
+
+  it("deleting a comment takes only its own edits off the document", () => {
+    const { proposals, metas } = setup({ paragraphs: ["alpha", "beta"] });
+    const edit = (id: string, threadId: string, oldText: string) =>
+      proposals.renderProposal({ id, threadId, rationale: "", edits: [{ oldText, newText: "x" }] });
+    edit("c0001#p1", "c0001", "alpha");
+    edit("c0002#p1", "c0002", "beta");
+    proposals.clearThreadProposals("c0001");
+    expect(metas.filter((m) => "remove" in m)).toEqual([{ remove: "c0001#p1" }]);
   });
 });

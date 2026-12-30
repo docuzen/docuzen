@@ -72,6 +72,8 @@ export interface ProposalView {
 export interface ProposalsDeps {
   api: DocdApi;
   log: (line: string) => void;
+  /** A short message over the document: a failed approve must not look like a dead button. */
+  notify: (message: string) => void;
   getDocPath: () => string | undefined;
   getFormat: () => "markdown" | "html";
   getEditor: () => Editor | null;
@@ -92,7 +94,10 @@ export interface ProposalsApi {
   routeProposal(e: RpcEvent): boolean;
   renderProposal(p: ProposalView): void;
   renderProposalHtml(p: ProposalView): void;
+  /** Take one proposal off whichever surface shows it. */
   clearProposal(id: string): void;
+  /** Take a deleted thread's proposals off the document (the sidecar has discarded them). */
+  clearThreadProposals(threadId: string): void;
   buildProposalWidget(p: { id: string; threadId: string; newText: string; rationale: string; count?: number }): HTMLElement;
   buildProposalAddOnly(newText: string): HTMLElement;
   buildProposalFallbackWidget(p: {
@@ -220,6 +225,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
         approveProposal: (ids) => deps.api.approveProposal(ids),
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
+        notify: deps.notify,
         guard: () => !!docPath,
         // Embedded in a contentEditable ProseMirror node — without this, the
         // browser's own mousedown/click handling would fight the editor for
@@ -311,6 +317,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
         approveProposal: (ids) => deps.api.approveProposal(ids),
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
+        notify: deps.notify,
         guard: () => !!docPath,
         onApproved: async () => {
           box.remove();
@@ -341,6 +348,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
    * review still happens in the document instead of the chat pane.
    */
   function renderProposal(p: ProposalView): void {
+    drawn.set(p.id, p.threadId);
     deps.getEditor()?.action((ctx) => {
       const view: EditorView = ctx.get(editorViewCtx);
       const proj = projectionOf(view);
@@ -418,6 +426,20 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
     });
   }
 
+  /** Proposals drawn in the document, by id: what clearThreadProposals has to look through. */
+  const drawn = new Map<string, string>();
+  function clearDrawn(id: string): void {
+    drawn.delete(id);
+    if (deps.getFormat() === "html") clearHtmlProposal(id);
+    else clearProposal(id);
+  }
+  function clearThreadProposals(threadId: string): void {
+    for (const [id, thread] of drawn) {
+      if (thread === threadId) clearDrawn(id);
+    }
+    if (openRewriteThread === threadId) closeDiffPanel();
+  }
+
   /** Remove a proposal's overlay card from the iframe. */
   function clearHtmlProposal(id: string): void {
     const doc = deps.getHtmlSurface()?.doc;
@@ -485,6 +507,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
         approveProposal: (ids) => deps.api.approveProposal(ids),
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
+        notify: deps.notify,
         guard: () => !!docPath,
         onApproved: async () => {
           deps.log("proposal approved — applied to the document");
@@ -509,6 +532,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
    * reloads the iframe. Full-rewrite proposals route to the shared diff panel instead.
    */
   function renderProposalHtml(p: ProposalView): void {
+    drawn.set(p.id, p.threadId);
     const doc = deps.getHtmlSurface()?.doc;
     if (!doc || !doc.body) return;
     clearHtmlProposal(p.id);
@@ -625,7 +649,10 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
   diffBeforeEl.addEventListener("scroll", () => syncDiffScroll(diffBeforeEl, diffAfterEl));
   diffAfterEl.addEventListener("scroll", () => syncDiffScroll(diffAfterEl, diffBeforeEl));
 
+  /** The thread whose rewrite the panel shows. */
+  let openRewriteThread: string | null = null;
   function closeDiffPanel(): void {
+    openRewriteThread = null;
     diffPanel.hidden = true;
   }
   diffCloseBtn.addEventListener("click", closeDiffPanel);
@@ -673,6 +700,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
         approveProposal: (ids) => deps.api.approveProposal(ids),
         rejectProposal: (ids) => deps.api.rejectProposal(ids),
         log: deps.log,
+        notify: deps.notify,
         onApproved: async () => {
           closeDiffPanel();
           await reloadIfShowing(docPath);
@@ -686,6 +714,7 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
       { threadId: p.threadId, proposalId: p.id, docPath },
     );
 
+    openRewriteThread = p.threadId;
     diffPanel.hidden = false;
   }
 
@@ -693,7 +722,8 @@ export function initProposals(deps: ProposalsDeps): ProposalsApi {
     routeProposal,
     renderProposal,
     renderProposalHtml,
-    clearProposal,
+    clearProposal: clearDrawn,
+    clearThreadProposals,
     buildProposalWidget,
     buildProposalAddOnly,
     buildProposalFallbackWidget,

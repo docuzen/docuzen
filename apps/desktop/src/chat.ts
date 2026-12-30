@@ -78,6 +78,8 @@ export interface ChatDeps {
   renderPreviewText: (into: HTMLElement, text: string, context?: HtmlSnippetPreviewContext | null) => void;
   rawPreviewText: (from: HTMLElement) => string;
   routeProposal: (e: RpcEvent) => boolean;
+  /** proposals.ts: take a proposal's review card off the document. */
+  clearProposal: (id: string) => void;
   reloadActiveDoc: () => Promise<void>;
   syncDocToDisk: () => Promise<void>;
   clearAnnotationUndo: () => void;
@@ -308,6 +310,7 @@ export function initChat(deps: ChatDeps): ChatApi {
     rawPreviewText: deps.rawPreviewText,
     routeProposal: deps.routeProposal,
     reloadActiveDoc: deps.reloadActiveDoc,
+    clearProposal: (id) => deps.clearProposal(id),
     commentQuoted: (id) => comments.get(id)?.quoted,
     beginExclusiveTurn: (threadId, label) => beginExclusiveTurn(threadId, label),
     updateChatActions: () => updateChatActions(),
