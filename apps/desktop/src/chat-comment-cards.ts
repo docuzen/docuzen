@@ -64,7 +64,7 @@ export interface CommentCardsApi {
     num?: number,
     author?: string,
     resolved?: boolean,
-    reviewMeta?: { origin?: string; severity?: string; kind?: string },
+    meta?: { origin?: string; severity?: string; kind?: string; detached?: boolean },
   ) => void;
   registerBranchEntry: (branchId: string, quoted: string, parentId: string) => void;
   /** Drop a thread's entry, its card, and every branch forked from it (at any depth). Returns the ids dropped — none if it wasn't registered. */
@@ -120,7 +120,7 @@ export function initCommentCards(deps: CommentCardsDeps): CommentCardsApi {
     num = 0,
     author?: string,
     resolved = false,
-    reviewMeta?: { origin?: string; severity?: string; kind?: string },
+    meta?: { origin?: string; severity?: string; kind?: string; detached?: boolean },
   ): void {
     const card = document.createElement("div");
     card.className = "comment-card";
@@ -144,14 +144,14 @@ export function initCommentCards(deps: CommentCardsDeps): CommentCardsApi {
     card.querySelector<HTMLSpanElement>(".quoted")!.textContent = `“${excerpt(quoted)}”`;
     // Agent-authored review findings are visually distinct: an "Agent review" author
     // and a severity/kind chip so the reviewer can triage at a glance.
-    const isAgent = reviewMeta?.origin === "agent";
+    const isAgent = meta?.origin === "agent";
     card.querySelector<HTMLSpanElement>(".cauthor")!.textContent = isAgent
       ? "Agent review"
       : `${author ?? "you"}`;
     if (isAgent) {
       card.classList.add("agent");
-      const sev = reviewMeta?.severity;
-      const label = [sev, reviewMeta?.kind].filter(Boolean).join(" · ");
+      const sev = meta?.severity;
+      const label = [sev, meta?.kind].filter(Boolean).join(" · ");
       if (label) {
         card.querySelector<HTMLDivElement>(".cmeta")!.prepend(
           el("span", { className: `revchip sev-${sev ?? "info"}`, textContent: label }),
@@ -159,6 +159,14 @@ export function initCommentCards(deps: CommentCardsDeps): CommentCardsApi {
       }
     }
     if (resolved) card.classList.add("resolved");
+    // The commented text was edited away: nothing in the document leads here any more, so the
+    // card is the only way back to the discussion.
+    if (meta?.detached) {
+      card.classList.add("detached");
+      card.querySelector<HTMLDivElement>(".cmeta")!.append(
+        el("span", { className: "cdetached", textContent: "text no longer in the document" }),
+      );
+    }
     const input = card.querySelector<HTMLTextAreaElement>(".cinput")!;
     const stanceSel = card.querySelector<HTMLSelectElement>(".stance")!;
     const modelSel = card.querySelector<HTMLSelectElement>(".cmodel")!;
